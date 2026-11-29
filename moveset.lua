@@ -366,8 +366,6 @@ local function act_zonic_wall_cling(m)
     m.marioObj.header.gfx.angle.y = atan2s(m.wallNormal.z, m.wallNormal.x)
     m.marioObj.header.gfx.angle.x = 0
     if m.input & INPUT_A_PRESSED ~= 0 then
-        m.forwardVel = math.max(e.lastFVel, 30) * (1 - math.clamp(m.actionTimer - 10, 0, 20)/20*0.25)
-        m.vel.y = math.max(m.forwardVel*0.5, 30)
         m.faceAngle.y = atan2s(m.wallNormal.z, m.wallNormal.x)
         return set_mario_action(m, ACT_WALL_KICK_AIR, 0);
     end
@@ -376,11 +374,14 @@ end
 ---@param m MarioState
 local function act_zonic_wall_kick(m)
     if not m then return 0 end
-    --[[
-    if (m->input & INPUT_B_PRESSED) then
-        return set_mario_action(m, ACT_DIVE, 0);
+    local e = gZonicStates[m.playerIndex]
+
+    if m.actionState == 0 then
+        m.forwardVel = math.max(e.lastFVel, 30) * (1 - math.clamp(m.actionTimer - 10, 0, 20)/20*0.25)
+        m.vel.y = math.max(m.forwardVel*0.5, 30)
+        e.lastFVel = 0
+        m.actionState = m.actionState + 1
     end
-    ]]
 
     m.actionTimer = m.actionTimer + 1
 
