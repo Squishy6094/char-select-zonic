@@ -17,20 +17,6 @@ if not _G.charSelectExists then
     return 0
 end
 
---[[
-    Everything from here down is character data, and is loaded at the end of the file
-
-    Note that most things here are noted out via use of '--', if there is any
-    functionality you'd want to use then remove the '--' in front of the functions.
-
-    If needbe, Replace CHAR in the tables with your character's name
-    Ex: E_MODEL_CHAR -> E_MODEL_SQUISHY
-
-    Ensure all file naming is unique from other mods.
-    Prefixing your files with your character's name should work fine
-    Ex: life-icon.png -> squis
-]]
-
 local E_MODEL_ZBSONIC =      smlua_model_util_get_id("zbsonic_geo")      -- Located in "actors"
 local E_MODEL_ZBSONICR =      smlua_model_util_get_id("zbsonic_r_geo")
 -- local E_MODEL_CHAR_STAR = smlua_model_util_get_id("custom_model_star_geo") -- Located in "actors"
