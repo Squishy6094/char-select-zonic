@@ -14,6 +14,7 @@ local ACT_ZONIC_SLAM = allocate_mario_action(ACT_GROUP_AIRBORNE | ACT_FLAG_AIR)
 local ACT_ZONIC_SLAM_LAND = allocate_mario_action(ACT_GROUP_STATIONARY)
 local ACT_ZONIC_WALL_CLING = allocate_mario_action(ACT_GROUP_AIRBORNE | ACT_FLAG_AIR)
 local ACT_ZONIC_WALL_KICK = allocate_mario_action(ACT_GROUP_AIRBORNE | ACT_FLAG_AIR)
+local ACT_ZONIC_KICK = allocate_mario_action(ACT_GROUP_AIRBORNE | ACT_FLAG_AIR)
 
 local function is_underwater(m)
     return m.pos.y + 140 < m.waterLevel
@@ -76,6 +77,7 @@ local function update_zonic_walking_speed(m)
     if not m then return end
     local targetSpeed;
     local isRolling = m.action == ACT_ZONIC_ROLL
+    local speedNerf = mario_floor_is_slippery(m) ~= 0 or is_underwater(m)
 
     local maxTargetSpeed = 50;
     if (m.floor and m.floor.type == SURFACE_SLOW) then
@@ -92,12 +94,12 @@ local function update_zonic_walking_speed(m)
         targetSpeed = targetSpeed * 6.25 / m.quicksandDepth;
     end
 
-    if is_underwater(m) then
+    if speedNerf then
         targetSpeed = targetSpeed * 0.5;
     end
 
+    local accelAngle = (0x4000 - math.abs(math.s16(m.floorAngle - m.faceAngle.y)))/0x4000/m.floor.normal.y
     if m.floor.normal.y < 0.99 then
-        local accelAngle = (0x4000 - math.abs(math.s16(m.floorAngle - m.faceAngle.y)))/0x4000/m.floor.normal.y
         if isRolling then
             targetSpeed = targetSpeed*(accelAngle*2)
             local anglePull = math.clamp(1 - m.floor.normal.y, 0, 1)/math.max(m.forwardVel*0.1, 0.1)
@@ -110,18 +112,21 @@ local function update_zonic_walking_speed(m)
         end
     end
 
-    if m.forwardVel < 0 then
+    if m.forwardVel < 0 then -- Lerp to 0
         m.forwardVel = math.ceil(math.lerp(m.forwardVel, 0, 0.2))
-    elseif m.forwardVel < 15 and not isRolling then
+    elseif m.forwardVel < 15 and not isRolling and not speedNerf then -- Push Accel
         m.forwardVel = m.forwardVel + 0.9
         set_mario_particle_flags(m, PARTICLE_DUST, 0);
-    elseif m.forwardVel < targetSpeed then
+    elseif m.forwardVel < targetSpeed then -- Build Accel
         m.forwardVel = m.forwardVel*1.03
-    else
-        if isRolling and m.floor.normal.y < 0.95 then
+    elseif accelAngle < 0.1 then -- Kill speed if over top uphill
+        if isRolling then
             m.forwardVel = m.forwardVel/1.01
         else
             m.forwardVel = m.forwardVel - (is_underwater(m) and 1 or 0.5)
+        end
+        if m.forwardVel > targetSpeed + 10 then
+            set_mario_particle_flags(m, PARTICLE_DUST, 0);
         end
     end
     m.forwardVel = math.clamp(m.forwardVel, -hardCap, hardCap)
@@ -183,7 +188,7 @@ local function act_zonic_walking(m)
         return set_mario_action(m, ACT_TURNING_AROUND, 0);
     end
 
-    if (m.input & INPUT_Z_PRESSED ~= 0) then
+    if (m.input & INPUT_Z_DOWN ~= 0) then
         return set_mario_action(m, ACT_CROUCH_SLIDE, 0);
     end
 
@@ -390,7 +395,7 @@ local function act_zonic_wall_kick(m)
     end
 
     play_mario_jump_sound(m);
-    common_air_action_step(m, ACT_JUMP_LAND, CHAR_ANIM_DOUBLE_JUMP_RISE, AIR_STEP_NONE);
+    common_air_action_step(m, ACT_ZONIC_ROLL, CHAR_ANIM_DOUBLE_JUMP_RISE, AIR_STEP_NONE);
     m.marioObj.header.gfx.angle.x = 0x4000 - 0x4000*coss(atan2s(m.vel.y, m.forwardVel))
 
     return 0;
@@ -398,6 +403,7 @@ end
 
 ---@param m MarioState
 local function act_zonic_wall_kick_gravity(m)
+    if not m then return 0 end
     if m.actionTimer < 10 and m.vel.y > 0 then
         m.vel.y = m.vel.y - 1
     else
@@ -406,12 +412,54 @@ local function act_zonic_wall_kick_gravity(m)
     m.vel.y = math.max(m.vel.y, -75)
 end
 
+
+local function act_zonic_kick(m)
+    if not m then return 0 end
+    local e = gZonicStates[m.playerIndex]
+    local animFrame;
+
+    if (m.actionState == 0) then
+        play_character_sound_if_no_flag(m, CHAR_SOUND_PUNCH_HOO, MARIO_ACTION_SOUND_PLAYED);
+        m.marioObj.header.gfx.animInfo.animID = -1;
+        set_character_animation(m, CHAR_ANIM_AIR_KICK);
+        m.actionState = 1;
+
+        m.vel.y = math.max(m.forwardVel*0.5, 10)
+    end
+    if m.vel.y > 0 then
+        m.forwardVel = m.forwardVel*0.975
+    end
+
+    animFrame = m.marioObj.header.gfx.animInfo.animFrame;
+    if (animFrame == 0) then
+        m.marioBodyState.punchState = (2 << 6) | 6;
+    end
+    if (animFrame >= 0 and animFrame < 8) then
+        m.flags = m.flags | MARIO_KICKING;
+    end
+
+    update_air_without_turn(m);
+
+    local step = perform_air_step(m, 0)
+    if step == AIR_STEP_LANDED then
+        if (check_fall_damage_or_get_stuck(m, ACT_HARD_BACKWARD_GROUND_KB) == 0) then
+            set_mario_action(m, ACT_JUMP_LAND, 0);
+        end
+    elseif step == AIR_STEP_HIT_WALL then
+        if (m.wall == nil and gServerSettings.bouncyLevelBounds ~= BOUNCY_LEVEL_BOUNDS_OFF) then return 0 end
+        mario_set_forward_vel(m, 0.0);
+    end
+
+    return 0;
+end
+
 hook_mario_action(ACT_ZONIC_WALKING, act_zonic_walking)
 hook_mario_action(ACT_ZONIC_ROLL, act_zonic_roll, INT_SLIDE_KICK)
 hook_mario_action(ACT_ZONIC_SLAM, act_zonic_slam, INT_GROUND_POUND)
 hook_mario_action(ACT_ZONIC_SLAM_LAND, act_zonic_slam_land, INT_GROUND_POUND)
 hook_mario_action(ACT_ZONIC_WALL_CLING, act_zonic_wall_cling)
 hook_mario_action(ACT_ZONIC_WALL_KICK, {every_frame = act_zonic_wall_kick, gravity = act_zonic_wall_kick_gravity})
+hook_mario_action(ACT_ZONIC_KICK, act_zonic_kick, INT_GROUND_POUND)
 
 local function before_action(m, nextAct, nextArg)
     if nextAct == ACT_WALKING then
@@ -432,7 +480,7 @@ local function before_action(m, nextAct, nextArg)
     if nextAct == ACT_GROUND_POUND_LAND then
         return set_mario_action(m, ACT_ZONIC_SLAM_LAND, 0)
     end
-    if nextAct & ACT_FLAG_BUTT_OR_STOMACH_SLIDE ~= 0 then
+    if nextAct & ACT_FLAG_BUTT_OR_STOMACH_SLIDE ~= 0 or nextAct == ACT_BUTT_SLIDE then
         m.actionTimer = 0
         return set_mario_action(m, ACT_ZONIC_ROLL, 0)
     end
@@ -442,6 +490,13 @@ local function before_action(m, nextAct, nextArg)
     end
     if nextAct == ACT_WALL_KICK_AIR then
         return set_mario_action(m, ACT_ZONIC_WALL_KICK, 0)
+    end
+    if nextAct == ACT_JUMP_KICK or nextAct == ACT_DIVE then
+        return set_mario_action(m, ACT_ZONIC_KICK, 0)
+    end
+
+    if nextAct == ACT_JUMP_LAND or nextAct == ACT_JUMP_LAND_STOP then
+        return set_mario_action(m, ACT_ZONIC_WALKING, 0)
     end
 end
 
@@ -455,11 +510,15 @@ local function zonic_update(m)
     if e.wasUnderwater ~= is_underwater(m) then
         set_mario_particle_flags(m, PARTICLE_WATER_SPLASH, 0);
         if is_underwater(m) then
-            m.vel.y = math.max(m.vel.y + 1, -50)
+            m.vel.y = m.vel.y * 0.5
         elseif e.wasUnderwater then
             m.vel.y = m.vel.y * 2
         end
         e.wasUnderwater = is_underwater(m)
+    end
+
+    if is_underwater(m) then
+        m.vel.y = math.max(m.vel.y + 1, -50)
     end
 
     -- fuck fall damage
