@@ -10,6 +10,7 @@ end
 
 local ACT_ZONIC_WALKING = allocate_mario_action(ACT_GROUP_MOVING)
 local ACT_ZONIC_ROLL = allocate_mario_action(ACT_GROUP_MOVING | ACT_FLAG_SHORT_HITBOX)
+local ACT_ZONIC_JUMP = allocate_mario_action(ACT_GROUP_AIRBORNE | ACT_FLAG_AIR | ACT_FLAG_CONTROL_JUMP_HEIGHT)
 local ACT_ZONIC_SLAM = allocate_mario_action(ACT_GROUP_AIRBORNE | ACT_FLAG_AIR)
 local ACT_ZONIC_SLAM_LAND = allocate_mario_action(ACT_GROUP_STATIONARY)
 local ACT_ZONIC_WALL_CLING = allocate_mario_action(ACT_GROUP_AIRBORNE | ACT_FLAG_AIR)
@@ -130,21 +131,6 @@ local function update_zonic_walking_speed(m)
         end
     end
     m.forwardVel = math.clamp(m.forwardVel, -hardCap, hardCap)
-    --[[
-    if (m.forwardVel <= 0.0) then
-        m.forwardVel = m.forwardVel + 1.1;
-    elseif (m.forwardVel <= targetSpeed) then
-        m.forwardVel = m.forwardVel + 1.1 - m.forwardVel / 43.0;
-    elseif (m.floor and m.floor.normal.y >= 0.95) then
-        m.forwardVel = m.forwardVel - 1.0;
-    end
-    ]]
-
-    --[[
-    if (m.forwardVel > 48.0) then
-        m.forwardVel = 48.0;
-    end
-    ]]
 
     local turnRadius = isRolling and 0x100 or 0x500*math.clamp(targetSpeed/m.forwardVel, 1, 2)
     m.faceAngle.y = m.intendedYaw - approach_s32(math.s16(m.intendedYaw - m.faceAngle.y), 0, turnRadius, turnRadius);
@@ -274,6 +260,24 @@ local function act_zonic_roll(m)
 end
 
 ---@param m MarioState
+local function act_zonic_jump(m)
+    if not m then return 0 end
+    if (check_kick_or_dive_in_air(m) ~= 0) then
+        return 1;
+    end
+
+    if m.actionState == 0 then
+        m.vel.y = 60
+        m.actionState = m.actionState + 1
+    end
+
+    play_mario_sound(m, SOUND_ACTION_TERRAIN_JUMP, 0);
+    common_air_action_step(m, ACT_WALKING, CHAR_ANIM_SINGLE_JUMP,
+                           AIR_STEP_CHECK_LEDGE_GRAB | AIR_STEP_CHECK_HANG);
+    return 0;
+end
+
+---@param m MarioState
 local function act_zonic_slam(m)
     if not m then return 0 end
     local e = gZonicStates[m.playerIndex]
@@ -290,7 +294,7 @@ local function act_zonic_slam(m)
     m.forwardVel = 0
     m.vel.x = 0
     m.vel.z = 0
-    m.vel.y = -100
+    m.vel.y = math.min(-e.lastFVel*1.5, -75)
     if (stepResult == AIR_STEP_LANDED) then
         if (should_get_stuck_in_ground(m) ~= 0) then
             queue_rumble_data_mario(m, 5, 80);
@@ -390,8 +394,8 @@ local function act_zonic_wall_kick(m)
 
     m.actionTimer = m.actionTimer + 1
 
-    if (m.input & INPUT_Z_PRESSED ~= 0) then
-        return set_mario_action(m, ACT_GROUND_POUND, 0);
+    if (check_kick_or_dive_in_air(m) ~= 0) then
+        return 1;
     end
 
     play_mario_jump_sound(m);
@@ -419,6 +423,10 @@ local function act_zonic_kick(m)
     local animFrame;
 
     if (m.actionState == 0) then
+        if (m.input & INPUT_Z_DOWN ~= 0) then
+            return set_mario_action(m, ACT_GROUND_POUND, 0);
+        end
+
         play_character_sound_if_no_flag(m, CHAR_SOUND_PUNCH_HOO, MARIO_ACTION_SOUND_PLAYED);
         m.marioObj.header.gfx.animInfo.animID = -1;
         set_character_animation(m, CHAR_ANIM_AIR_KICK);
@@ -455,6 +463,7 @@ end
 
 hook_mario_action(ACT_ZONIC_WALKING, act_zonic_walking)
 hook_mario_action(ACT_ZONIC_ROLL, act_zonic_roll, INT_SLIDE_KICK)
+hook_mario_action(ACT_ZONIC_JUMP, act_zonic_jump, INT_TRIP)
 hook_mario_action(ACT_ZONIC_SLAM, act_zonic_slam, INT_GROUND_POUND)
 hook_mario_action(ACT_ZONIC_SLAM_LAND, act_zonic_slam_land, INT_GROUND_POUND)
 hook_mario_action(ACT_ZONIC_WALL_CLING, act_zonic_wall_cling)
@@ -471,8 +480,8 @@ local function before_action(m, nextAct, nextArg)
     if nextAct == ACT_PUNCHING and nextArg == 9 then
         return set_mario_action(m, ACT_ZONIC_ROLL, 1)
     end
-    if nextAct == ACT_STEEP_JUMP then
-        return set_mario_action(m, ACT_JUMP, 0)
+    if nextAct == ACT_STEEP_JUMP or nextAct == ACT_JUMP then
+        return set_mario_action(m, ACT_ZONIC_JUMP, 0)
     end
     if nextAct == ACT_GROUND_POUND then
         return set_mario_action(m, ACT_ZONIC_SLAM, 0)
@@ -495,7 +504,7 @@ local function before_action(m, nextAct, nextArg)
         return set_mario_action(m, ACT_ZONIC_KICK, 0)
     end
 
-    if nextAct == ACT_JUMP_LAND or nextAct == ACT_JUMP_LAND_STOP then
+    if nextAct == ACT_JUMP_LAND or nextAct == ACT_JUMP_LAND_STOP or nextAct == ACT_FREEFALL_LAND or nextAct == ACT_FREEFALL_LAND_STOP then
         return set_mario_action(m, ACT_ZONIC_WALKING, 0)
     end
 end
@@ -516,6 +525,7 @@ local function zonic_update(m)
         end
         e.wasUnderwater = is_underwater(m)
     end
+    m.forwardVel = math.clamp(m.forwardVel, -hardCap, hardCap)
 
     if is_underwater(m) then
         m.vel.y = math.max(m.vel.y + 1, -50)
