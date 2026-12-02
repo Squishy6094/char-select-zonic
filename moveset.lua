@@ -27,12 +27,12 @@ local function apply_zonic_slope_accel(m)
 
     local floor = m.floor;
     if not floor then return end
+    --[[
     local steepness = math.sqrt(floor.normal.x * floor.normal.x + floor.normal.z * floor.normal.z);
 
     local normalY = floor.normal.y;
     local floorDYaw = m.floorAngle - m.faceAngle.y;
 
-    --[[
     if (mario_floor_is_slope(m) ~= 0) then
         local slopeClass = 0;
 
@@ -78,7 +78,6 @@ local function update_zonic_walking_speed(m)
     if not m then return end
     local targetSpeed;
     local isRolling = m.action == ACT_ZONIC_ROLL
-    local speedNerf = mario_floor_is_slippery(m) ~= 0 or is_underwater(m)
 
     local maxTargetSpeed = 50;
     if (m.floor and m.floor.type == SURFACE_SLOW) then
@@ -95,42 +94,38 @@ local function update_zonic_walking_speed(m)
         targetSpeed = targetSpeed * 6.25 / m.quicksandDepth;
     end
 
-    if speedNerf then
+    if is_underwater(m) then
         targetSpeed = targetSpeed * 0.5;
     end
 
     local accelAngle = (0x4000 - math.abs(math.s16(m.floorAngle - m.faceAngle.y)))/0x4000/m.floor.normal.y
+    local uphillSlippery = mario_floor_is_slippery(m) ~= 0 and accelAngle < 0
     if m.floor.normal.y < 0.99 then
-        if isRolling then
+        if isRolling or uphillSlippery then
             targetSpeed = targetSpeed*(accelAngle*2)
-            local anglePull = math.clamp(1 - m.floor.normal.y, 0, 1)/math.max(m.forwardVel*0.1, 0.1)
-            m.faceAngle.y = m.floorAngle - approach_s32(math.s16(m.floorAngle - m.faceAngle.y), 0, 0x2000*anglePull, 0x2000*anglePull)
-        else
-            if accelAngle < 0 then
-                accelAngle = accelAngle*0.3
+            --[[
+            if isRolling then
+                local anglePull = math.clamp(1 - m.floor.normal.y, 0, 1)/math.max(m.forwardVel*0.1, 0.1)
+                m.faceAngle.y = m.floorAngle - approach_s32(math.s16(m.floorAngle - m.faceAngle.y), 0, 0x2000*anglePull, 0x2000*anglePull)
             end
-            targetSpeed = targetSpeed*(1+accelAngle)
+            ]]
+        else
+            targetSpeed = targetSpeed*(1+accelAngle*0.5)
         end
     end
 
-    if m.forwardVel < 0 then -- Lerp to 0
-        m.forwardVel = math.ceil(math.lerp(m.forwardVel, 0, 0.2))
-    elseif m.forwardVel < 15 and not isRolling and not speedNerf then -- Push Accel
-        m.forwardVel = m.forwardVel + 0.9
+    djui_chat_message_create(tostring(targetSpeed))
+    if m.forwardVel < 25 and not isRolling and not uphillSlippery then -- Push Accel
+        m.forwardVel = m.forwardVel + 1
         set_mario_particle_flags(m, PARTICLE_DUST, 0);
     elseif m.forwardVel < targetSpeed then -- Build Accel
-        m.forwardVel = m.forwardVel*1.03
+        m.forwardVel = m.forwardVel*1.02
     elseif accelAngle < 0.1 then -- Kill speed if over top uphill
-        if isRolling then
-            m.forwardVel = m.forwardVel/1.01
-        else
-            m.forwardVel = m.forwardVel - (is_underwater(m) and 1 or 0.5)
-        end
+        m.forwardVel = math.lerp(m.forwardVel, targetSpeed, 0.01)
         if m.forwardVel > targetSpeed + 10 then
             set_mario_particle_flags(m, PARTICLE_DUST, 0);
         end
     end
-    m.forwardVel = math.clamp(m.forwardVel, -hardCap, hardCap)
 
     local turnRadius = isRolling and 0x100 or 0x500*math.clamp(targetSpeed/m.forwardVel, 1, 2)
     m.faceAngle.y = m.intendedYaw - approach_s32(math.s16(m.intendedYaw - m.faceAngle.y), 0, turnRadius, turnRadius);
