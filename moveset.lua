@@ -103,7 +103,6 @@ local function update_zonic_walking_speed(m)
         end
     end
 
-    --djui_chat_message_create(tostring(targetSpeed))
     if m.forwardVel < 25 and not uphillSlippery then -- Push Accel
         m.forwardVel = m.forwardVel + 1
         set_mario_particle_flags(m, PARTICLE_DUST, 0);
@@ -192,7 +191,6 @@ end
 ---@param m MarioState
 local function update_zonic_rolling_speed(m)
     local accelAngle = (1 - m.floor.normal.y)
-    djui_chat_message_create(tostring(accelAngle))
     local fVel = math.max(m.forwardVel, math.sqrt(m.vel.x^2 + m.vel.z^2)) - 0.1
     local slippery = mario_floor_is_slippery(m) ~= 0
     m.vel.x = sins(m.faceAngle.y)*fVel
