@@ -77,18 +77,13 @@ local hardCap = 150
 local function update_zonic_walking_speed(m)
     if not m then return end
     local targetSpeed;
-    local isRolling = m.action == ACT_ZONIC_ROLL
 
     local maxTargetSpeed = 50;
     if (m.floor and m.floor.type == SURFACE_SLOW) then
         maxTargetSpeed = 40.0;
     end
 
-    if isRolling then
-        targetSpeed = m.forwardVel;
-    else
-        targetSpeed = m.intendedMag/32*maxTargetSpeed;
-    end
+    targetSpeed = m.intendedMag/32*maxTargetSpeed;
 
     if (m.quicksandDepth > 10.0) then
         targetSpeed = targetSpeed * 6.25 / m.quicksandDepth;
@@ -101,34 +96,33 @@ local function update_zonic_walking_speed(m)
     local accelAngle = (0x4000 - math.abs(math.s16(m.floorAngle - m.faceAngle.y)))/0x4000/m.floor.normal.y
     local uphillSlippery = mario_floor_is_slippery(m) ~= 0 and accelAngle < 0
     if m.floor.normal.y < 0.99 then
-        if isRolling or uphillSlippery then
-            targetSpeed = targetSpeed*(accelAngle*2)
-            --[[
-            if isRolling then
-                local anglePull = math.clamp(1 - m.floor.normal.y, 0, 1)/math.max(m.forwardVel*0.1, 0.1)
-                m.faceAngle.y = m.floorAngle - approach_s32(math.s16(m.floorAngle - m.faceAngle.y), 0, 0x2000*anglePull, 0x2000*anglePull)
-            end
-            ]]
+        if uphillSlippery then
+            targetSpeed = math.abs(targetSpeed + 5)*(accelAngle*2)
         else
             targetSpeed = targetSpeed*(1+accelAngle*0.5)
         end
     end
 
-    djui_chat_message_create(tostring(targetSpeed))
-    if m.forwardVel < 25 and not isRolling and not uphillSlippery then -- Push Accel
+    --djui_chat_message_create(tostring(targetSpeed))
+    if m.forwardVel < 25 and not uphillSlippery then -- Push Accel
         m.forwardVel = m.forwardVel + 1
         set_mario_particle_flags(m, PARTICLE_DUST, 0);
-    elseif m.forwardVel < targetSpeed then -- Build Accel
-        m.forwardVel = m.forwardVel*1.02
-    elseif accelAngle < 0.1 then -- Kill speed if over top uphill
-        m.forwardVel = math.lerp(m.forwardVel, targetSpeed, 0.01)
+    else
+        if m.forwardVel < targetSpeed then  -- Build Accel
+            m.forwardVel = m.forwardVel*1.02
+        else
+            if accelAngle < 0.1 then -- Kill speed if over top uphill
+                m.forwardVel = math.lerp(m.forwardVel, targetSpeed, 0.01)
+            end
+        end
         if m.forwardVel > targetSpeed + 10 then
             set_mario_particle_flags(m, PARTICLE_DUST, 0);
         end
     end
 
-    local turnRadius = isRolling and 0x100 or 0x500*math.clamp(targetSpeed/m.forwardVel, 1, 2)
+    local turnRadius = 0x500*math.clamp(targetSpeed/m.forwardVel, 1, 2)
     m.faceAngle.y = m.intendedYaw - approach_s32(math.s16(m.intendedYaw - m.faceAngle.y), 0, turnRadius, turnRadius);
+
     apply_zonic_slope_accel(m);
 end
 
@@ -196,6 +190,24 @@ local function act_zonic_walking(m)
 end
 
 ---@param m MarioState
+local function update_zonic_rolling_speed(m)
+    local accelAngle = (1 - m.floor.normal.y)
+    djui_chat_message_create(tostring(accelAngle))
+    local fVel = math.max(m.forwardVel, math.sqrt(m.vel.x^2 + m.vel.z^2)) - 0.1
+    local slippery = mario_floor_is_slippery(m) ~= 0
+    m.vel.x = sins(m.faceAngle.y)*fVel
+    m.vel.z = coss(m.faceAngle.y)*fVel
+
+    m.vel.x = m.vel.x + sins(m.floorAngle)*accelAngle*(slippery and 15 or 10)
+    m.vel.z = m.vel.z + coss(m.floorAngle)*accelAngle*(slippery and 15 or 10)
+
+    m.faceAngle.y = atan2s(m.vel.z, m.vel.x)
+    m.faceAngle.y = m.intendedYaw - approach_s32(math.s16(m.intendedYaw - m.faceAngle.y), 0, 0x100, 0x100);
+    m.forwardVel = math.clamp(math.sqrt(m.vel.x^2 + m.vel.z^2), -hardCap, hardCap)
+    m.vel.y = m.forwardVel*accelAngle
+end
+
+---@param m MarioState
 local function act_zonic_roll(m)
     if not m then return 0 end
     local isSpindash = m.actionArg == 1
@@ -219,11 +231,11 @@ local function act_zonic_roll(m)
             set_mario_particle_flags(m, PARTICLE_DUST, 0);
         end
 
-        m.forwardVel = math.lerp(m.forwardVel, 0, 0.2)
+        set_mario_xy_from_f_vel(m, math.lerp(m.forwardVel, 0, 0.2))
         if m.controller.buttonDown & B_BUTTON == 0 then
             m.faceAngle.y = m.intendedYaw
             m.forwardVel = m.actionTimer*3
-            update_zonic_walking_speed(m);
+            update_zonic_rolling_speed(m);
             return set_mario_action(m, ACT_ZONIC_ROLL, 0)
         end
     end
@@ -232,7 +244,7 @@ local function act_zonic_roll(m)
         return set_mario_action(m, ACT_JUMP, 0)
     end
 
-    if (m.forwardVel < 10) and m.floor.normal.y >= 0.95 and not isSpindash then
+    if (m.forwardVel < 10) and  m.floor.normal.y >= 0.95 and not isSpindash then
         return set_mario_action(m, ACT_CROUCHING, 0)
     end
 
@@ -243,7 +255,7 @@ local function act_zonic_roll(m)
         mario_bonk_reflection(m, 0)
     end
 
-    update_zonic_walking_speed(m);
+    update_zonic_rolling_speed(m);
     set_character_animation(m, CHAR_ANIM_SINGLE_JUMP);
     if not isSpindash then
         m.marioObj.header.gfx.animInfo.animAccel = 0x10000 * math.clamp(m.forwardVel/50, 0.2, 2)

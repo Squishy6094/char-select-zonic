@@ -12,3 +12,11 @@ function lerp_s16(a, b, t)
 
     return math.s16(a + delta * t)
 end
+
+---@param m MarioState
+function set_mario_xy_from_f_vel(m, fVel)
+    fVel = fVel or m.forwardVel
+    m.forwardVel = fVel
+    m.vel.x = sins(m.faceAngle.y)*fVel
+    m.vel.z = coss(m.faceAngle.y)*fVel
+end
