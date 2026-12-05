@@ -5,6 +5,7 @@ for i = 0, MAX_PLAYERS - 1 do
         tiltAngleAnim = 0,
         wasUnderwater = false,
         lastFVel = 0,
+        prevYVel = 0,
     }
 end
 
@@ -72,7 +73,7 @@ local function apply_zonic_slope_accel(m)
     mario_update_windy_ground(m);
 end
 
-local hardCap = 150
+local hardCap = 130
 ---@param m MarioState
 local function update_zonic_walking_speed(m)
     if not m then return end
@@ -202,7 +203,7 @@ local function update_zonic_rolling_speed(m)
     m.faceAngle.y = atan2s(m.vel.z, m.vel.x)
     m.faceAngle.y = m.intendedYaw - approach_s32(math.s16(m.intendedYaw - m.faceAngle.y), 0, 0x100, 0x100);
     m.forwardVel = math.clamp(math.sqrt(m.vel.x^2 + m.vel.z^2), -hardCap, hardCap)
-    m.vel.y = m.forwardVel*accelAngle
+    m.vel.y = m.forwardVel*-accelAngle
 end
 
 ---@param m MarioState
@@ -272,7 +273,22 @@ local function act_zonic_jump(m)
     end
 
     if m.actionState == 0 then
-        m.vel.y = 60
+        local targetVel = is_underwater(m) and 120 or 60
+        m.vel.y = targetVel
+        --[[
+        local rotIntensity = 0x8000
+        local normal = {
+            x = m.floor.normal.x*rotIntensity,
+            y = m.floor.normal.y*rotIntensity,
+            z = m.floor.normal.z*rotIntensity,
+        }
+        vec3f_rotate_zxy(m.vel, normal)
+
+        if math.abs(math.s16(m.floorAngle - m.faceAngle.y)) > 0x4000 then
+            -- Flip Y Change
+            m.vel.y = targetVel + math.abs(m.vel.y - targetVel)
+        end
+        ]]
         m.actionState = m.actionState + 1
     end
 
@@ -524,16 +540,21 @@ local function zonic_update(m)
     if e.wasUnderwater ~= is_underwater(m) then
         set_mario_particle_flags(m, PARTICLE_WATER_SPLASH, 0);
         if is_underwater(m) then
+            m.vel.y = m.vel.x * 0.5
             m.vel.y = m.vel.y * 0.5
-        elseif e.wasUnderwater then
-            m.vel.y = m.vel.y * 2
+            m.vel.y = m.vel.z * 0.5
+            e.prevYVel = math.min(m.vel.y, 0)
+        else
+            m.vel.y = math.clamp(m.vel.y * 2, 10, hardCap)
         end
         e.wasUnderwater = is_underwater(m)
     end
     m.forwardVel = math.clamp(m.forwardVel, -hardCap, hardCap)
 
+    -- Half fall speed
     if is_underwater(m) then
-        m.vel.y = math.max(m.vel.y + 1, -50)
+        m.vel.y = math.lerp(m.vel.y, e.prevYVel, 0.5)
+        e.prevYVel = m.vel.y
     end
 
     -- fuck fall damage
