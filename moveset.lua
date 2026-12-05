@@ -275,22 +275,17 @@ local function act_zonic_jump(m)
     if m.actionState == 0 then
         local targetVel = is_underwater(m) and 120 or 60
         m.vel.y = targetVel
-        --[[
-        local rotIntensity = 0x8000
-        local normal = {
-            x = m.floor.normal.x*rotIntensity,
-            y = m.floor.normal.y*rotIntensity,
-            z = m.floor.normal.z*rotIntensity,
-        }
-        vec3f_rotate_zxy(m.vel, normal)
+        
+        local floorAngle = (1 - m.floor.normal.y)*-math.s16(m.floorAngle - m.faceAngle.y)
+        local vel = math.sqrt(m.vel.y^2 + m.forwardVel^2)
+        local velYAngle = math.s16(atan2s(m.vel.y, m.forwardVel) - floorAngle)
+        djui_chat_message_create(num_to_hex(math.round(floorAngle)))
+        m.forwardVel = sins(velYAngle)*vel
+        m.vel.y = coss(velYAngle)*vel
 
-        if math.abs(math.s16(m.floorAngle - m.faceAngle.y)) > 0x4000 then
-            -- Flip Y Change
-            m.vel.y = targetVel + math.abs(m.vel.y - targetVel)
-        end
-        ]]
         m.actionState = m.actionState + 1
     end
+
 
     play_mario_sound(m, SOUND_ACTION_TERRAIN_JUMP, 0);
     common_air_action_step(m, ACT_WALKING, CHAR_ANIM_SINGLE_JUMP,
